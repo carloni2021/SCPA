@@ -49,10 +49,21 @@ kernels_for() {
     [ -n "${!kv+x}" ] || kv="KERNELS_$1"
     echo "${!kv}"
 }
+# Valori di k e griglie per forma: KS_<forma> e LAUNCH_<versione>_<forma>,
+# se definite, altrimenti KS e LAUNCH_<versione>.
+ks_for() {
+    local v="KS_$1"
+    [ -n "${!v+x}" ] || v="KS"
+    echo "${!v}"
+}
+launch_for() {
+    local v="LAUNCH_$1_$2"
+    [ -n "${!v+x}" ] || v="LAUNCH_$1"
+    echo "${!v}"
+}
 
 RUNS=()
 for b in $BACKENDS; do
-    lv="LAUNCH_$b"
     for prec in $PRECS; do
         klist=$(kernels_for "$b" "$prec")
         for S in $SIZES; do
@@ -63,9 +74,9 @@ for b in $BACKENDS; do
                     n2m)    M=$S;         N=$((2 * S)) ;;
                     *) echo "forma sconosciuta: $shape"; exit 1 ;;
                 esac
-                for k in $KS; do
+                for k in $(ks_for "$shape"); do
                     for v in $klist; do
-                        for launch in ${!lv}; do
+                        for launch in $(launch_for "$b" "$shape"); do
                             for mode in $MODES; do
                                 # -S con un solo processo non ha senso: è identico al concorrente
                                 [ "$mode" = serial ] && [ "${launch%%:*}" = 1 ] && continue

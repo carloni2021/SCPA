@@ -99,7 +99,7 @@
 
 \subsection{Il nucleo di calcolo}\label{sec:nucleo}
 
-Il progetto richiede di realizzare un nucleo di calcolo per il prodotto
+La traccia richiede di realizzare un nucleo di calcolo parallelizzato in MPI (o OpenMP) e CUDA per il prodotto 
 \[
   Y \leftarrow A\,X,
 \]
@@ -114,10 +114,8 @@ elemento del risultato vale
 Il problema sta a metà strada tra due nuclei classici: per $k = 1$ si riduce
 al prodotto matrice--vettore, mentre per $k$ paragonabile a $M$ e $N$ diventa
 un prodotto tra matrici. La traccia chiede che il codice funzioni per $k$
-generico e che sia collaudato almeno per $k = 3, 6, 8, 20, 32$. Nel programma
-$k$ è un parametro scelto a tempo di esecuzione.
+generico e che sia collaudato almeno per $k = 3, 6, 8, 20, 32$.
 
-Anche le dimensioni $M$ e $N$ sono scelte dall'utente a tempo di esecuzione.
 Per le misure la traccia chiede di far crescere le dimensioni mantenendo
 almeno tre rapporti fissati tra $M$ e $N$, tra cui il caso quadrato. Si sono
 scelte tre forme:
@@ -132,7 +130,7 @@ scambiarsi (\cref{sec:mpi}).
 
 \subsection{Metrica di prestazione}\label{sec:metrica}
 
-Come richiesto dalla traccia, le prestazioni si esprimono in operazioni in
+Come richiesto dalla specifica, le prestazioni si esprimono in operazioni in
 virgola mobile al secondo:
 \[
   \text{FLOPS} = \frac{2\,M\,N\,k}{T},
@@ -144,42 +142,10 @@ riportati in GFLOPS.
 
 Il nucleo viene invocato più volte di seguito sugli stessi dati e $T$ è la
 media sulle invocazioni misurate, precedute da una fase di riscaldamento non
-registrata. Il modo in cui si definisce il tempo di una singola invocazione
+registrata. Come stabilito dalla traccia, il tempo include solo il calcolo del prodotto. 
+Il modo in cui si definisce il tempo di una singola invocazione
 quando i processi sono più di uno, e la necessità del riscaldamento, sono
 discussi in \cref{sec:misure}.
-
-La traccia stabilisce che il tempo includa solo il calcolo del prodotto.
-
-\paragraph{Escluso dal tempo (misurato a parte):}
-\begin{itemize}
-  \item Il preprocessamento: allocazione e generazione dei blocchi di $A$,
-        padding delle righe e copia di $A$ sulla GPU. È eseguito una sola
-        volta, prima delle invocazioni.
-  \item La copia di $X$ dalla memoria della CPU a quella della GPU prima di
-        ogni invocazione e, per i kernel che lo richiedono, la sua
-        trasposizione.
-  \item La copia di $Y$ dalla GPU alla CPU dopo ogni invocazione.
-\end{itemize}
-
-\paragraph{Incluso nel tempo (del nucleo):}
-\begin{enumerate}
-  \item La distribuzione di $X$ ai processi che ne hanno bisogno
-        (\texttt{MPI\_Bcast}).
-  \item Il calcolo locale del prodotto parziale su ogni processo.
-  \item La raccolta e la somma dei risultati parziali in $Y$
-        (\texttt{MPI\_Reduce}).
-\end{enumerate}
-
-Le comunicazioni MPI sono quindi comprese nel tempo misurato. In un prodotto
-distribuito, distribuire $X$ e combinare i contributi parziali sono parte
-integrante del calcolo: senza di essi il prodotto non è completo. Tra gli
-spostamenti di dati, la traccia esclude esplicitamente solo quelli da e verso
-la scheda CUDA, mentre le comunicazioni tra processi non sono menzionate.
-
-Oltre al tempo del nucleo, il programma riporta separatamente il tempo di
-ciascuna fase. In questo modo si può valutare quanto pesa la comunicazione
-rispetto al calcolo e quanto peserebbero i trasferimenti esclusi se venissero
-contati.
 
 \subsection{Collaudo}\label{sec:collaudo}
 
@@ -195,9 +161,8 @@ riga corrispondente di $X$, la misura dell'errore e i risultati delle prove sono
 \subsection{Il server \texttt{calcpar}}\label{sec:calcpar}
 
 Tutte le misure sono state raccolte sul server di dipartimento
-\texttt{calcpar}, come richiesto dalla traccia. Si tratta di un singolo nodo
-con due processori e una scheda grafica, descritti in
-\cref{sec:gpu-hw,sec:cpu-hw}, a cui si accede via SSH.
+\texttt{calcpar}, si tratta di un singolo nodo
+con due processori e una scheda grafica, a cui si accede via SSH.
 
 L'ambiente di sviluppo è gestito con il sistema dei \emph{moduli}: ogni modulo
 rende disponibile nella shell una versione precisa di uno strumento. Il
@@ -210,90 +175,84 @@ progetto usa:
         fornisce il compilatore per la GPU e la libreria cuBLAS.
 \end{itemize}
 
-Due caratteristiche della piattaforma condizionano il progetto:
+Caratteristiche della piattaforma che condizionano il progetto:
 
-\paragraph{Un solo nodo.} Tutti i processi MPI girano sulla stessa macchina:
+\paragraph{Un solo nodo:} Tutti i processi MPI girano sulla stessa macchina:
 le comunicazioni tra processi passano per la memoria condivisa e non per una
 rete, e i processi si contendono le stesse risorse, cioè la banda di memoria
 della CPU e, nella versione CUDA, l'unica GPU. Le conseguenze sulle misure
 sono discusse in \cref{sec:misure}.
 
-\paragraph{MPI non CUDA-aware.} L'installazione di MPI non sa leggere o
+\paragraph{MPI non CUDA-aware:} L'installazione di MPI non sa leggere o
 scrivere direttamente la memoria della GPU, tutti i dati comunicati
 devono quindi trovarsi nella memoria della CPU. Per questo, a ogni
 invocazione, $X$ viene copiato sulla GPU dopo il broadcast e $Y$ viene
 riportato sulla CPU prima della riduzione. La matrice
 $A$, che non viene mai comunicata, è invece caricata sulla GPU una sola volta.
 
-\subsection{GPU: Quadro RTX 5000}\label{sec:gpu-hw}
+\subsection{Architettura della GPU del server: Quadro RTX 5000}\label{sec:gpu-hw}
 
-La GPU contiene 48 \emph{Streaming Multiprocessor} (SM), che eseguono i thread. Ogni SM esegue i thread
+La GPU contiene 48 \emph{Streaming Multiprocessor} (SM)~\cite{nvidia-turing-wp}, che eseguono i thread. Ogni SM esegue i thread
 a gruppi di 32, detti \emph{warp}, e ospita fino a 1024 thread attivi
-contemporaneamente (32 warp). Ogni SM dispone di 64 unità aritmetiche per la singola precisione ma di sole
+contemporaneamente (32 warp).
+
+Ogni SM dispone di 64 unità aritmetiche per la singola precisione ma di sole
 2 per la doppia~\cite{nvidia-turing}. Ogni unità esegue una FMA, cioè 2 operazioni, per ciclo. NVIDIA dichiara un
 picco di \SI{11.2}{TFLOPS} in singola precisione~\cite{nvidia-rtx5000}. Le
 unità per la doppia sono 32 volte meno, quindi il picco teorico in doppia è
-circa $\SI{11.2}{TFLOPS} / 32 \approx \SI{350}{GFLOPS}$. Questi valori
-corrispondono alla frequenza dichiarata dal produttore, che però non è
+circa $\SI{11.2}{TFLOPS} / 32 \approx \SI{350}{GFLOPS}$.
+
+Questi valori corrispondono alla frequenza dichiarata dal produttore, che però non è
 necessariamente un massimo: se temperatura e consumo lo permettono, la GPU può
 lavorare a una frequenza più alta e superarli. Per questo come tetti si usano i
-picchi misurati (\cref{sec:banda}), e prima di ogni misura si esegue un
-riscaldamento a tempo (\cref{sec:riscaldamento}).
+picchi misurati (\cref{sec:banda}).
 
 \paragraph{Gerarchia di memoria.} Dalla più lenta e capiente alla più veloce e
 piccola:
 \begin{itemize}
-  \item \emph{memoria globale}: \SI{16}{GiB} GDDR6 su bus a 256 bit: con \SI{14}{Gbit/s} per pin~\cite{nvidia-turing-wp} la banda teorica è
-        $14 \times 256 / 8 = \SI{448}{GB/s}$~\cite{nvidia-rtx5000}. Qui risiedono $A$, $X$ e $Y$;
+  \item \emph{memoria globale}: \SI{16}{GiB} GDDR6;
   \item \emph{cache L2}: \SI{4}{MiB}, condivisa da tutti gli SM~\cite{nvidia-turing-wp};
   \item \emph{cache L1 e memoria shared}: \SI{96}{KiB} per SM, ripartiti tra le
         due in modo configurabile. La memoria shared è gestita esplicitamente
         dal programmatore, e ogni blocco di thread può usarne al massimo
         \SI{64}{KiB}~\cite{nvidia-turing};
   \item \emph{registri}: \num{65536} registri da 32 bit per SM~\cite{nvidia-turing}, divisi tra i
-        thread attivi. Sono la memoria più veloce, ma più registri usa ogni
-        thread, meno thread possono essere attivi insieme
-        (\cref{sec:gpu}).
+        thread attivi.
 \end{itemize}
 
-\subsection{CPU: 2 $\times$ Xeon Silver 4210}\label{sec:cpu-hw}
+\subsection{Architettura della CPU del server: 2 $\times$ Xeon Silver 4210}\label{sec:cpu-hw}
 
 Il server monta due processori Intel Xeon Silver 4210 su due \emph{socket} distinti.
 
 \paragraph{Core.} Ogni processore ha 10 core fisici, per un totale di
 \textbf{20 core}. Con l'\emph{hyper-threading} ogni core si presenta al sistema
 operativo come due core logici, quindi 40 in tutto. I due core logici di uno stesso core
-fisico condividono però le stesse unità di calcolo e le stesse cache: per un
-nucleo limitato dalla banda di memoria un secondo thread sullo stesso core non
-porterebbe vantaggi. Per questo si usa al più un processo per core fisico
-(\cref{sec:binding}). Ogni processore ha una cache L3 condivisa tra i suoi 10 core.
+fisico condividono però le stesse unità di calcolo e le stesse cache.
 
 \paragraph{Due nodi NUMA.} Ogni processore ha la propria memoria, collegata
 direttamente ai suoi controller: \SI{32}{GiB} per socket, \SI{64}{GiB} in
 totale. Un core può leggere anche la memoria dell'altro processore, ma
 attraverso il collegamento tra i due socket, più lento. Il sistema si presenta
-quindi come due \emph{nodi NUMA} (\emph{Non-Uniform Memory Access}),
-\texttt{numactl -H} riporta una distanza relativa di 10 verso la memoria locale e
+quindi come due \emph{nodi NUMA} (\emph{Non-Uniform Memory Access}).
+
+Tramite \texttt{numactl -H} si riporta una distanza relativa di 10 verso la memoria locale e
 di 21 verso quella remota, cioè un accesso remoto costa circa il doppio,
 perché le prestazioni siano buone, ogni processo deve lavorare sulla memoria
-del proprio nodo, il progetto lo ottiene facendo generare a ogni processo il
-proprio blocco di $A$ (\cref{sec:binding}) e fissando i
-processi ai core (\cref{sec:cpu}).
+del proprio nodo. 
 
 \subsection{Banda e picco di calcolo misurati}\label{sec:banda}
 
 Per valutare i kernel si misura il valore \emph{reale} della banda, oltre a quello nominale. La banda della GPU è stata misurata
-con un programma dedicato (\texttt{bench/banda/}), che legge la memoria
-nello stesso modo in cui il nucleo legge $A$.
+con un programma dedicato:
 
-\paragraph{Banda della GPU (\texttt{banda\_gpu.cu}):} Un kernel legge un vettore di \SI{2}{GiB} di \texttt{double},
+\paragraph{Banda della GPU (\texttt{bench/banda/banda\_gpu.cu}):} Un kernel legge un vettore di \SI{2}{GiB} di \texttt{double},
 molto più grande della cache L2 da \SI{4}{MiB}, così che ogni lettura arrivi
 davvero dalla memoria globale (\cref{lst:banda-gpu}). I warp leggono elementi contigui (letture
 coalescenti) e ogni thread mantiene più somme indipendenti, per tenere sempre
 molte letture in corso. Il risultato è di \SI{407}{GB/s}, il \SI{91}{\percent}
-dei \SI{448}{GB/s} nominali. Media e massimo quasi coincidono
+dei \SI{448}{GB/s} nominali~\cite{nvidia-turing-wp}. Media e massimo quasi coincidono
 (\SI{406.8}{GB/s} e \SI{407.1}{GB/s}): la misura è stabile. La banda non dipende
-dal tipo del dato: lo stesso valore si usa come tetto anche in \texttt{float}.
+dal tipo del dato: lo stesso valore si usa anche per \texttt{float}.
 
 \begin{lstlisting}[caption={Kernel di lettura per la misura della banda (\texttt{banda\_gpu.cu}).}, label={lst:banda-gpu}]
 __global__ void k_read(const double *__restrict__ p, size_t n,
@@ -315,14 +274,14 @@ __global__ void k_read(const double *__restrict__ p, size_t n,
 }
 \end{lstlisting}
 
-\paragraph{Picco di calcolo della GPU.} Un secondo programma
+\paragraph{Picco di calcolo della GPU:} Un secondo programma
 (\texttt{bench/banda/picco\_gpu.cu}) misura il picco di calcolo: ogni thread
 esegue solo moltiplicazioni-somme sui propri registri, senza accedere alla
-memoria, con più catene indipendenti per tenere sempre occupate le unità (\cref{lst:picco-gpu}). Il
-risultato è di \SI{374}{GFLOPS} in \texttt{double} e \SI{11.9}{TFLOPS} in
-\texttt{float}, circa il \SIrange{6}{7}{\percent} sopra i picchi dichiarati: un
-segno che durante la misura la GPU lavora a una frequenza più alta di quella
-nominale (\cref{sec:gpu-hw}). Sono questi i valori usati come tetto del calcolo.
+memoria, con più catene indipendenti per tenere sempre occupate tutte le unità (\cref{lst:picco-gpu}).
+Il risultato è di \SI{374}{GFLOPS} in \texttt{double} e \SI{11.9}{TFLOPS} in
+\texttt{float}, circa \SIrange{6}{7}{\percent} sopra i picchi dichiarati: un
+segno che durante la misura la GPU lavora a una frequenza probabilmente
+più alta di quella nominale (\cref{sec:gpu-hw}). 
 
 \begin{lstlisting}[caption={Kernel per la misura del picco di calcolo (\texttt{picco\_gpu.cu}, \texttt{CHAINS} = 8).}, label={lst:picco-gpu}]
 __global__ void k_fma(T *out, const T *in)
@@ -360,8 +319,8 @@ prestazioni raggiungibili sono limitate da due tetti, si considera sempre il min
   \item Il \emph{tetto della memoria} è banda $\times$ intensità: quante
         operazioni si possono fare con i dati che la memoria riesce a fornire.
 \end{itemize}
-La banda si misura in byte al secondo e l'intensità in operazioni per byte: il
-loro prodotto è quindi in operazioni al secondo, rappresenta la velocità a cui il
+La banda si misura in byte al secondo(\si{byte/s}) e l'intensità in operazioni per byte(\si{operazioni/byte}): il
+loro prodotto è quindi in operazioni al secondo (\si{operazioni/s}), rappresenta la velocità a cui il
 kernel andrebbe se il suo unico limite fosse la memoria ovvero il tetto della memoria.
 
 Il tetto di calcolo è invece la
@@ -411,10 +370,10 @@ $I = 374/407 \approx 0{,}92$ operazioni per byte e, poiché $I = k/4$,
 $k \approx 3{,}7$, mentre in \texttt{float} $I = \num{11876}/407 \approx 29{,}2$ e,
 poiché $I = k/2$, $k \approx 58$.
 
-Questo significa che \emph{in \texttt{double}} da k > 3 in poi il limite è il calcolo.
+Questo significa che \emph{in \texttt{double}} per $k \ge 4$ il limite è il calcolo.
 Con $k = 3$ infatti la memoria consente al massimo
-$407 \cdot 3/4 \approx 305$~GFLOPS, già con $k = 6$ la memoria consentirebbe 611~GFLOPS,
-ma la GPU in \texttt{double} non va oltre 374, da qui in poi aumentare $k$ non renderà più veloci.
+$407 \cdot 3/4 \approx 305$~GFLOPS. Già con $k = 6$ la memoria consentirebbe 611~GFLOPS,
+ma la GPU in \texttt{double} non va oltre 374: da qui in poi aumentare $k$ non rende il kernel più veloce.
 
 \emph{In \texttt{float}} il picco è circa 32 volte più alto, \num{11900}~GFLOPS. Anche
 con $k = 32$ la memoria si ferma a $407 \cdot 32/2 \approx 6500$~GFLOPS, ancora
@@ -519,39 +478,7 @@ combinazione ha una propria cartella di file oggetto, così che cambiando
 backend o precisione non si mescolino file compilati con opzioni diverse.
 
 Il codice C è compilato con \texttt{mpicc}, quello CUDA con \texttt{nvcc} per
-l'architettura \texttt{sm\_75}. Le opzioni principali sono riassunte nella
-tabella~\ref{tab:opzioni}.
-
-\begin{table}[H]
-  \centering
-  \small
-  \begin{tabularx}{\textwidth}{@{}lX@{}}
-    \toprule
-    \textbf{Opzione} & \textbf{Effetto} \\
-    \midrule
-    \texttt{-O3} & Massimo livello di ottimizzazione. \\
-    \addlinespace
-    \texttt{-march=native} & Genera codice per il processore su cui si
-      compila, cioè lo Xeon del server con le istruzioni AVX-512: per questo
-      il codice va compilato sul server stesso. \\
-    \addlinespace
-    \texttt{-ffp-contract=fast} & Consente di fondere \texttt{a*b + c} in
-      un'unica istruzione FMA. Con \texttt{-std=c11} GCC la disattiva per
-      default, e senza di essa il picco di calcolo della CPU si dimezza;
-      \texttt{nvcc} la applica già per default, quindi le due versioni
-      risultano confrontabili. L'FMA arrotonda una sola volta invece di due,
-      con un risultato anche leggermente più accurato. \\
-    \addlinespace
-    \texttt{-DUSE\_FLOAT} & Usata solo con \texttt{make PREC=float}: definisce
-      il tipo degli elementi \texttt{real\_t} come \texttt{float} invece di
-      \texttt{double}, e di conseguenza il tipo MPI scambiato tra i processi
-      e la chiamata cuBLAS di riferimento (\texttt{Sgemm} invece di
-      \texttt{Dgemm}). \\
-    \bottomrule
-  \end{tabularx}
-  \caption{Opzioni di compilazione principali.}
-  \label{tab:opzioni}
-\end{table}
+l'architettura \texttt{sm\_75}.
 
 Il \texttt{Makefile} compila automaticamente tutti i sorgenti comuni e quelli
 del backend scelto: aggiungere un nuovo kernel, cioè un nuovo file in
@@ -615,8 +542,7 @@ una copia della configurazione e il log degli errori.
 La traccia richiede funzioni ausiliarie per il preprocessamento dei dati della
 matrice. Nel progetto sono raccolte in \texttt{matgen} (generazione dei dati) e
 in \texttt{prep} (allocazione allineata e padding), e sono eseguite una sola
-volta prima delle invocazioni del nucleo, fuori dal tempo misurato
-(\cref{sec:metrica}).
+volta prima delle invocazioni del nucleo.
 
 \subsection{Layout in memoria}\label{sec:layout}
 
@@ -634,9 +560,8 @@ dal numero di colonne nel caso di matrici con padding, come per $A$ (\emph{paddi
 \cref{sec:padding}).
 
 Il layout row-major si adatta bene alla lettura di $A$, che avviene riga per
-riga: ogni riga è un'area contigua di memoria (\cref{sec:gpu,sec:cpu}). Per
-$X$ e $Y$ il layout più adatto dipende da chi li usa, e se ne parla dove
-servono: nella distribuzione dei dati (\cref{sec:distribuzione}) e nei kernel.
+riga. Alcuni kernel GPU leggono $X$ in modo più efficiente se trasposta: per loro si
+crea una copia aggiuntiva $X^T$ (\cref{sec:warp-xt}).
 
 \subsection{Generazione riproducibile dei dati}\label{sec:generazione}
 
@@ -644,48 +569,25 @@ La traccia suggerisce di generare le matrici di test con una formula o con un
 generatore pseudocasuale, a condizione che la generazione sia ripetibile.
 
 Si è deciso di usare un generatore \emph{counter-based}~\cite{salmon2011}, in cui ogni
-elemento è una funzione pura della sua posizione globale (\cref{lst:fill}):
+elemento è una funzione pura della sua posizione globale:
 \[
   a_{ij} = \mathrm{gen}(\mathit{seme}, i, j).
 \]
 In questo modo, il valore dipende solo dal seme e dagli indici globali, non dalle dimensioni
 della matrice, dal numero di processi o dall'ordine delle chiamate.
 
-\begin{lstlisting}[caption={Generazione di un blocco di $A$ a partire dagli indici globali (\texttt{matgen.c}).}, label={lst:fill}]
-void fill_block(real_t *B, int ld, long row0, int nrows,
-                long col0, int ncols, uint64_t seed)
-{
-    for (int r = 0; r < nrows; r++)
-        for (int c = 0; c < ncols; c++)
-            /* r, c indici locali; row0 + r, col0 + c indici globali */
-            B[IDX(r, c, ld)] = (real_t)gen_value(seed, row0 + r, col0 + c);
-}
-\end{lstlisting}
 
 La funzione di mescolamento è quella del generatore
-SplitMix64~\cite{steele2014}, con le costanti di Stafford~\cite{stafford2011}
-(\cref{lst:mix}):
+SplitMix64~\cite{steele2014}, con le costanti di Stafford~\cite{stafford2011}:
 prende 64 bit e li rimescola in modo che, cambiando un solo bit in ingresso,
 cambino in media metà dei bit in uscita. Indici vicini, come $(i, j)$ e
 $(i, j+1)$, producono così valori privi di relazioni apparenti.
 
-\begin{lstlisting}[caption={Funzione di mescolamento SplitMix64 e calcolo del valore di un elemento (\texttt{matgen.c}).}, label={lst:mix}]
-static inline uint64_t mix64(uint64_t z)
-{
-    z += 0x9E3779B97F4A7C15ULL;               /* "golden gamma" */
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-    return z ^ (z >> 31);
-}
-
-double gen_value(uint64_t seed, long i, long j)
-{
-    /* prima seme e riga, poi la colonna: (i, j) e (j, i) differiscono */
-    uint64_t h = mix64(mix64(seed ^ (uint64_t)i) + (uint64_t)j);
-    /* 53 bit alti -> [0, 1) -> [-1, 1) */
-    return (double)(h >> 11) * 0x1.0p-53 * 2.0 - 1.0;
-}
-\end{lstlisting}
+Il valore di un elemento si ottiene applicando il mescolamento due volte, prima
+a seme e riga e poi alla colonna, così che $(i, j)$ e $(j, i)$ differiscano:
+\[
+  h = \mathrm{mix64}\bigl(\mathrm{mix64}(\mathit{seme} \oplus i) + j\bigr).
+\]
 
 I 64 bit ottenuti si convertono in un numero in $[-1, 1)$: si tengono i 53 bit
 più significativi, tanti quanti ne ha la mantissa di un \texttt{double}, e li
@@ -694,26 +596,25 @@ le somme non crescano sistematicamente con $N$ e che compaiano cancellazioni,
 che mettono alla prova la precisione del calcolo. $A$ e $X$ usano due semi
 diversi.
 
-Il valore è generato in \texttt{double} e arrotondato a \texttt{real\_t} al
+Il valore è generato in \texttt{double} e arrotondato a \texttt{real\_t} (definito a tempo di compilazione) al
 momento della memorizzazione. 
 
 \subsection{Padding e allineamento}\label{sec:padding}
 
 La memoria non viene letta un byte alla volta, ma a blocchi di dimensione
-fissa, allineati in memoria: sulla CPU l'unità è la \emph{linea di cache} da
-\SI{64}{byte}, mentre sulla GPU l'unità minima è il \emph{settore} da
+fissa, allineati in memoria, sulla GPU l'unità minima è il \emph{settore} da
 \SI{32}{byte}, e quattro settori formano una \emph{linea} da \SI{128}{byte}.
 Se una riga di $A$ comincia a metà di uno di questi blocchi, la sua lettura
 tocca un blocco in più del necessario. Per evitarlo, il preprocessamento fa sì
 che \emph{ogni riga di $A$ inizi a un indirizzo allineato}, con due
 accorgimenti.
 
-\paragraph{Allocazione allineata.} $A$ è allocata con
+\paragraph{Allocazione allineata:} $A$ è allocata con
 \texttt{posix\_memalign}, che, a differenza di \texttt{malloc} (che garantisce
 solo \SI{16}{byte}), restituisce un indirizzo multiplo dell'allineamento
 richiesto: la prima riga è quindi allineata.
 
-\paragraph{Padding delle righe.} La leading dimension \texttt{lda} è
+\paragraph{Padding delle righe} La leading dimension \texttt{lda} è
 arrotondata per eccesso al multiplo dell'allineamento: ogni riga è seguita da
 alcune posizioni vuote, che non contengono dati e non vengono mai lette. Così
 anche tutte le righe successive iniziano allineate.
@@ -772,8 +673,7 @@ svolgono lo stesso ruolo.
 Il backend è fissato in compilazione (\cref{sec:compilazione})
 il kernel si sceglie invece a tempo di esecuzione con
 l'opzione \texttt{-v}, tra quelli del backend
-(\cref{tab:kernel}). Senza \texttt{-v} si usa il kernel di default, il più
-veloce. Un valore non valido termina il programma con un errore, prima di
+(\cref{tab:kernel}). Senza \texttt{-v} si usa un kernel di default, un valore non valido termina il programma con un errore, prima di
 allocare la memoria del backend.
 
 \begin{table}[H]
@@ -792,12 +692,7 @@ allocare la memoria del backend.
   \end{tabular}
 \end{table}
 
-Nel backend CUDA il file di ciascun kernel (\cref{sec:struttura}) contiene
-anche una piccola funzione \emph{lanciatore}, che sceglie le dimensioni della
-griglia e dei blocchi di thread e avvia il kernel, mentre \texttt{backend\_cuda.cu}
-gestisce memoria, tempi e scelta del kernel, e chiama solo i lanciatori.
-
-In sintesi, il nucleo è sempre lo stesso, mentre i kernel sono i diversi modi
+Il nucleo è sempre lo stesso, mentre i kernel sono i diversi modi
 di eseguirne la parte locale. Poiché la scelta avviene a tempo di esecuzione,
 i kernel si confrontano con lo stesso eseguibile e sugli stessi dati,
 cambiando un solo parametro: è così che sono condotti i confronti delle
@@ -808,8 +703,8 @@ cambiando un solo parametro: è così che sono condotti i confronti delle
 Come già introdotto, il codice è diviso in due parti con responsabilità
 distinte:
 \begin{itemize}
-  \item la \emph{parte MPI} (\texttt{mxm.c}) decide \emph{quali dati} ha ogni
-        processo e li fa comunicare;
+  \item la \emph{parte MPI} (\texttt{mxm.c}) decide \emph{di quali dati} ogni
+        processo è responsabile e li fa comunicare;
   \item il \emph{backend} decide \emph{come calcolare} il prodotto locale del
         proprio blocco.
 \end{itemize}
@@ -819,39 +714,34 @@ Tra le due c'è un'interfaccia, definita in \texttt{backend.h},
 \begin{table}[H]
   \centering
   \caption{Funzioni principali dell'interfaccia dei backend.}\label{tab:interfaccia}
-  \begin{tabular}{l l p{0.36\textwidth} p{0.16\textwidth}}
+  \begin{tabular}{l p{0.36\textwidth} l p{0.16\textwidth}}
     \toprule
-    Funzione & Quando & Cosa fa & Nel tempo \\
+    Funzione & Cosa fa & Quando & Nel tempo \\
     \midrule
-    \texttt{be\_create}  & una volta     & prepara $A$ (GPU: copia sul dispositivo)
-                         & no (preprocessamento) \\
-    \texttt{be\_set\_x}  & ogni invocazione & rende $X$ disponibile al calcolo
-                           (GPU: copia ed eventuale trasposizione) & no \\
-    \texttt{be\_compute} & ogni invocazione & calcola $Y = A\,X$ e ritorna a
-                           calcolo terminato & \textbf{sì} \\
-    \texttt{be\_get\_y}  & ogni invocazione & rende $Y$ disponibile a MPI
-                           (GPU: copia verso la CPU) & no \\
-    \texttt{be\_destroy} & una volta     & libera la memoria & --- \\
+    \texttt{be\_create}  & prepara $A$ (GPU: copia sul dispositivo)
+                         & una volta & no (preprocessamento) \\
+    \texttt{be\_set\_x}  & rende $X$ disponibile al calcolo
+                           (GPU: copia ed eventuale trasposizione) & ogni invocazione & no \\
+    \texttt{be\_compute} & calcola $Y = A\,X$ e ritorna a
+                           calcolo terminato & ogni invocazione & \textbf{sì} \\
+    \texttt{be\_get\_y}  & rende $Y$ disponibile a MPI
+                           (GPU: copia verso la CPU) & ogni invocazione & no \\
+    \texttt{be\_destroy} & libera la memoria & una volta & --- \\
     \bottomrule
   \end{tabular}
 \end{table}
 
 Questa divisione delle funzioni corrisponde proprio alle fasi da misurare
-(\cref{sec:metrica}):
-\begin{itemize}
-  \item \texttt{mxm.c} misura il calcolo solo attorno a \texttt{be\_compute},
-        mentre i trasferimenti (\texttt{be\_set\_x} e \texttt{be\_get\_y}) sono
-        cronometrati a parte. Sulla GPU le copie usano \texttt{cudaMemcpy},
-        che ritorna solo a copia completata: quando \texttt{be\_set\_x}
-        termina, $X$ è già sulla GPU;
-  \item sul backend CPU i dati si trovano già nella memoria della CPU, quindi
-        \texttt{be\_set\_x} e \texttt{be\_get\_y} costano poco o nulla.
-\end{itemize}
+\texttt{mxm.c} misura il calcolo solo attorno a \texttt{be\_compute},
+mentre i trasferimenti (\texttt{be\_set\_x} e \texttt{be\_get\_y}) sono
+cronometrati a parte. Sulla GPU le copie usano \texttt{cudaMemcpy},
+che ritorna solo a copia completata: quando \texttt{be\_set\_x}
+termina, $X$ è già sulla GPU.
 Completano l'interfaccia alcune funzioni di servizio: l'allineamento preferito
 per le righe di $A$ (\cref{sec:padding}), la scelta della GPU
 (\cref{sec:gpu-assign}), il nome e l'elenco dei kernel e il kernel di default.
 
-\paragraph{Tipo opaco.} \texttt{mxm.c} usa il backend solo tramite un puntatore
+Quindi \texttt{mxm.c} usa il backend solo tramite un puntatore
 a \texttt{backend\_t}, dichiarato ma non definito in \texttt{backend.h}: i
 campi (memoria della GPU, eventi CUDA, kernel scelto) restano nascosti
 nell'implementazione, che si può quindi modificare senza toccare la parte MPI.
@@ -865,29 +755,14 @@ com'è, quindi \texttt{mxm.c} non troverebbe la funzione al collegamento.
 
 \subsection{Precisione}\label{sec:precisione}
 
-Il programma lavora in doppia o in singola precisione, con scelta effettuata in
+Il programma presenta kernel sia in doppia che in singola precisione, con scelta effettuata in
 compilazione (\texttt{make PREC=double|float}). Tutto il codice usa un unico
 tipo numerico, \texttt{real\_t}, definito in \texttt{common.h}: senza opzioni
 è \texttt{double}, mentre con \texttt{PREC=float} il \texttt{Makefile} definisce la
-macro \texttt{USE\_FLOAT} e \texttt{real\_t} diventa \texttt{float}. Dalla
-stessa scelta discendono le costanti collegate:
-\begin{itemize}
-  \item \texttt{REAL\_EPS}, l'\emph{epsilon di macchina} della precisione
-        scelta, usato dalla tolleranza della verifica (\cref{sec:verifica});
-  \item il tipo MPI corrispondente, \texttt{MPI\_DOUBLE} o
-        \texttt{MPI\_FLOAT}, usato nelle comunicazioni;
-  \item il nome della precisione, riportato nell'output delle misure.
-\end{itemize}
+macro \texttt{USE\_FLOAT} e \texttt{real\_t} diventa \texttt{float}.
 Scegliendo la precisione in compilazione, ogni kernel è compilato per un solo
 tipo, senza scelte da fare durante il calcolo.
 
-Alcune parti restano sempre in doppia precisione, indipendentemente da
-\texttt{real\_t}: la \emph{generazione} dei valori, poi arrotondati a
-\texttt{real\_t} al momento della memorizzazione (\cref{sec:generazione}), e
-gli \emph{accumulatori del riferimento seriale}, che deve essere più accurato
-del codice che verifica (\cref{sec:verifica-distr}).
-
-% =====================================================================
 \section{Parallelizzazione con MPI}\label{sec:mpi}
 
 \subsection{Concetti di base}\label{sec:mpi-base}
@@ -910,9 +785,7 @@ bisogno.
 
 Come richiesto dalla traccia, i processi sono disposti su una griglia
 bidimensionale $P_r \times P_c$, con dimensioni scelte dall'utente tramite le
-opzioni \texttt{-r} e \texttt{-c}. Il programma verifica anche che $P_r \cdot P_c$
-coincida con il numero di processi lanciati e, in caso contrario, termina con
-un errore.
+opzioni \texttt{-r} e \texttt{-c}.
 
 La griglia è costruita in \texttt{grid\_create} con le \emph{topologie
 cartesiane} di MPI:
@@ -922,8 +795,8 @@ cartesiane} di MPI:
         periodica} (\texttt{periods = 0}), poiché non servono comunicazioni
         tra bordi opposti, e \emph{senza riordino} (\texttt{reorder = 0}): MPI
         non rinumera i processi, quindi il rank resta quello assegnato da
-        \texttt{mpirun} e il legame tra processi e core rimane prevedibile
-        (\cref{sec:cpu});
+        \texttt{mpirun} e il legame tra processi e core (--bind-to core)rimane prevedibile
+        (\cref{sec:binding});
   \item \texttt{MPI\_Cart\_coords} ricava le coordinate $(r, c)$ di ogni
         processo, in ordine row-major: $\mathit{rank} = r \cdot P_c + c$;
   \item \texttt{MPI\_Cart\_sub} estrae due famiglie di sotto-comunicatori:
@@ -963,7 +836,7 @@ sono ripartite in $P_r$ gruppi, le $N$ colonne in $P_c$ gruppi, e il processo
 $(r, c)$ possiede il blocco $A_{rc}$, formato dalle righe del gruppo $r$ e
 dalle colonne del gruppo $c$.
 
-La ripartizione è \emph{bilanciata}: dividendo $n$ elementi in $p$ parti,
+La ripartizione è \emph{bilanciata}: dividendo $n$ (righe o colonne) per $p$ processi ($P_r$ o $P_c$),
 ognuna riceve $\lfloor n/p \rfloor$ elementi e gli $n \bmod p$ elementi
 avanzati vanno uno ciascuno alle prime parti. Le parti differiscono quindi al
 più di un elemento,
@@ -972,25 +845,41 @@ più di un elemento,
 (\texttt{blk\_off}): ad esempio, 10 righe su 3 processi diventano
 $4 + 3 + 3$, con prime righe nelle posizioni 0, 4 e 7.
 
-\paragraph{$A$ non si sposta mai.} Ogni processo genera da solo il proprio
+\begin{lstlisting}[caption={Ripartizione bilanciata (\texttt{distrib.h}) e calcolo del blocco locale di ogni processo (\texttt{mxm.c}).}, label={lst:blk}]
+static inline int blk_size(int n, int p, int r)   /* elementi della parte r */
+{
+    return n / p + (r < n % p ? 1 : 0);
+}
+static inline int blk_off(int n, int p, int r)    /* primo elemento della parte r */
+{
+    int q = n / p, rem = n % p;
+    return r * q + (r < rem ? r : rem);
+}
+
+/* in mxm.c: righe divise tra le Pr righe della griglia, colonne tra le Pc colonne */
+b.Mloc  = blk_size(M, g->Pr, g->myr);
+b.Nloc  = blk_size(N, g->Pc, g->myc);
+b.m_off = blk_off(M, g->Pr, g->myr);
+b.n_off = blk_off(N, g->Pc, g->myc);
+\end{lstlisting}
+
+Ogni processo genera da solo il proprio
 blocco a partire dagli indici globali (\cref{sec:generazione}): non è necessario
-un processo che costruisce la matrice e la distribuisce, e $A$, la struttura più
-grande, non viene mai comunicata.
+un processo che costruisce la matrice e la distribuisce.
 
 \paragraph{Multivettori $X$ e $Y$.} Si dividono seguendo il prodotto:
 \begin{itemize}
   \item $X$ come le \emph{colonne} di $A$: il processo $(r, c)$ ha bisogno solo
-        delle righe di $X$ corrispondenti alle colonne del suo blocco, cioè di
-        $X_c$; $X$ è quindi divisa in $P_c$ parti;
+        delle righe di $X$ corrispondenti alle colonne del suo blocco, cioè di un certo blocco
+        $X_c$, $X$ è quindi divisa in $P_c$ parti;
   \item $Y$ come le \emph{righe} di $A$: il blocco $A_{rc}$ contribuisce solo
         alle righe di $Y$ del gruppo $r$, cioè a $Y_r$: $Y$ è quindi divisa in
         $P_r$ parti.
 \end{itemize}
-La traccia consente di assumere che $X$ e $Y$ occupino una sola riga o colonna
-della griglia. Si è scelto che $X$ stia sulla riga~0, dove il processo
+
+Si è scelto che $X$ stia sulla riga~0, dove il processo
 $(0, c)$ possiede $X_c$, e che $Y$ si trovi alla fine sulla colonna~0, dove il
-processo $(r, 0)$ possiede $Y_r$ (\cref{fig:distribuzione}). In row-major $X_c$ e $Y_r$, essendo righe consecutive, sono aree contigue: le
-comunicazioni operano direttamente su di esse.
+processo $(r, 0)$ possiede $Y_r$ (\cref{fig:distribuzione}).
 
 \begin{figure}[H]
   \centering
@@ -1030,6 +919,12 @@ processo della riga~0 invia $X_c$ a tutti i processi della stessa colonna con
 \texttt{MPI\_Bcast}, sul comunicatore di colonna e con radice la riga~0. Dopo
 questo passo ogni processo $(r, c)$ dispone del pezzo di $X$ che gli serve.
 
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\textwidth]{mpi_passo1.png}
+  \caption{Passo 1 su una griglia $2 \times 3$: in ogni colonna la riga~0 invia $X_c$ agli altri processi della colonna.}\label{fig:passo1}
+\end{figure}
+
 \paragraph{Passo 2: calcolo locale.} Ogni processo calcola sul proprio backend
 il prodotto parziale
 \[
@@ -1039,6 +934,12 @@ una matrice di dimensione $M_r \times k$, dove $M_r \approx M / P_r$ è il
 numero di righe del gruppo $r$ (\cref{sec:distribuzione}). È l'unico passo
 che svolge operazioni in virgola mobile, ed è eseguito da uno dei kernel delle
 \cref{sec:gpu,sec:cpu}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\textwidth]{mpi_passo2.png}
+  \caption{Passo 2: ogni processo calcola il proprio contributo $Y_{rc} = A_{rc} X_c$, senza comunicazioni.}\label{fig:passo2}
+\end{figure}
 
 \paragraph{Passo 3: riduzione di $Y$.} Il blocco $A_{rc}$ contiene solo una
 parte delle colonne di $A$, quindi $Y_{rc}$ è solo un \emph{contributo} alle
@@ -1051,10 +952,16 @@ La somma è eseguita da \texttt{MPI\_Reduce} con operazione \texttt{MPI\_SUM},
 sul comunicatore di riga e con radice la colonna~0: alla fine il processo
 $(r, 0)$ possiede $Y_r$.
 
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\textwidth]{mpi_passo3.png}
+  \caption{Passo 3: in ogni riga i contributi $Y_{rc}$ si sommano sul processo della colonna~0, che ottiene $Y_r$ completa.}\label{fig:passo3}
+\end{figure}
+
 Nel codice i tre passi sono la funzione \texttt{mxm\_apply} di
 \texttt{mxm.c} (\cref{lst:tre-passi}).
 
-\begin{lstlisting}[caption={I tre passi di un'invocazione del nucleo (\texttt{mxm.c}, modalità a turni omessa).}, label={lst:tre-passi}]
+\begin{lstlisting}[caption={I tre passi di un'invocazione del nucleo (\texttt{mxm.c}).}, label={lst:tre-passi}]
 /* Prodotto locale Y_rc = A_rc * X_c, con i tempi delle sue tre fasi. */
 static void local_product(mxm_t *h, const real_t *Xc, double *t)
 {
@@ -1095,8 +1002,7 @@ void mxm_apply(mxm_t *h, const real_t *X, real_t *Y, double *times)
 Ogni broadcast coinvolge solo i $P_r$ processi di una colonna e ogni riduzione
 solo i $P_c$ processi di una riga: le operazioni sulle diverse colonne, e
 quelle sulle diverse righe, avvengono quindi in parallelo tra loro, ognuna sul
-proprio comunicatore. Il tempo del nucleo è la somma dei tre passi
-(\cref{sec:metrica}).
+proprio comunicatore. Il tempo del nucleo è la somma dei tre passi.
 
 \begin{figure}[H]
   \centering
@@ -1129,8 +1035,7 @@ proprio comunicatore. Il tempo del nucleo è la somma dei tre passi
        \textcolor{orange!70!black}{\textbf{3}}~\texttt{MPI\_Reduce} (somma) lungo la riga (radice: colonna 0)};
   \end{tikzpicture}
   \caption{I tre passi di un'invocazione del nucleo su una griglia
-    $2 \times 3$. Le frecce indicano il verso in cui si spostano i dati, non
-    l'ordine dei messaggi: le collettive sono realizzate da MPI ad albero
+    $2 \times 3$. Le frecce indicano il verso in cui si spostano i dati, le collettive sono realizzate da MPI ad albero
     (\cref{sec:costo-comm}).}\label{fig:tre-passi}
 \end{figure}
 
@@ -1141,16 +1046,8 @@ parallelizzazione aggiunge è la comunicazione, cioè il broadcast di $X$ e la
 riduzione di $Y$ (\cref{sec:tre-passi}). Quanto pesa dipende da come si divide
 $A$, ed è questo che spiega la scelta di una griglia bidimensionale.
 
-\paragraph{Che cosa dividere.} $A$ ha $MN$ elementi, mentre $X$ e $Y$ ne hanno
-solo $Nk$ e $Mk$: con $k$ piccolo, $A$ è di gran lunga la matrice più grande.
-Copiarla su ogni processo sarebbe la scelta peggiore, per due ragioni
-indipendenti: ogni processo dovrebbe contenerla per intero, e la rileggerebbe
-tutta, mentre è proprio la lettura di $A$ a determinare il tempo
-(\cref{sec:roofline}). \textbf{$A$ va quindi divisa}, mentre $X$ e $Y$, piccole, possono
-invece essere copiate dove servono.
-
-\paragraph{Le due divisioni a una dimensione.} Le divisioni più semplici tagliano
-$A$ lungo una sola direzione. Nello schema in tre passi (\cref{sec:tre-passi})
+\paragraph{Le divisioni a una dimensione:} Le divisioni più semplici tagliano
+$A$ lungo una sola direzione. Nello schema in tre passi
 corrispondono alle due griglie estreme, in cui resta una sola delle due
 comunicazioni:
 \begin{itemize}
@@ -1165,7 +1062,7 @@ comunicazioni:
 Le due soluzioni sono speculari e hanno lo stesso difetto: \textbf{ogni
 comunicazione coinvolge tutti i processi, su un oggetto grande quanto l'intera
 $X$ o l'intera $Y$}. Aggiungere processi aumenta il numero dei destinatari, ma
-non riduce la quantità di dati che ciascuno deve ricevere o inviare.
+non riduce la quantità di dati che ciascuno deve ricevere o inviare quindi non scala.
 
 \paragraph{La divisione a griglia.} Con una griglia $P_r \times P_c$ ogni
 processo possiede un rettangolo di $A$. Servono sia il broadcast sia la
@@ -1226,6 +1123,8 @@ fattori: \textbf{la dimensione del messaggio di ogni processo e il numero di
 processi del gruppo}. La griglia li riduce entrambi rispetto alle divisioni a una
 dimensione. A parità di messaggio, inoltre, la riduzione costa più del
 broadcast, in parte perché oltre a spostare i dati deve sommarli.
+Il costo misurato per le diverse forme della griglia è riportato in
+\cref{sec:ris-mpi}.
 
 \subsection{Assegnazione delle GPU ai processi}\label{sec:gpu-assign}
 
@@ -1243,11 +1142,11 @@ il suo \emph{rank locale} sul nodo, e il backend sceglie la GPU con
 \]
 così che i processi di un nodo si distribuiscano a turno sulle sue GPU.
 
-Sebben su questa macchina il meccanismo non abbia effetto:
+Sebbene su questa macchina il meccanismo non abbia effetto:
 serve però alla \emph{portabilità}. Il codice è pensato per usare correttamente
 più GPU, su uno o più nodi, senza modifiche, e quindi per poter scalare su una
 macchina diversa. Lo scenario con una GPU per processo, fisicamente non disponibile, è invece simulato
-dalla modalità a nodi emulati (\cref{sec:misure}).
+dalla modalità a nodi emulati (\cref{sec:modalita}).
 
 % =====================================================================
 \section{Implementazione su GPU (CUDA)}\label{sec:gpu}
@@ -1255,20 +1154,18 @@ dalla modalità a nodi emulati (\cref{sec:misure}).
 \paragraph{Come sono misurati i kernel.} I risultati riportati alla fine di
 ogni sezione si riferiscono tutti alla stessa misura: matrice quadrata
 $16384 \times 16384$, un solo processo, i cinque valori di $k$ della traccia
-(campagna~B, \cref{sec:gruppi}), con i GFLOPS calcolati sul tempo del nucleo
-(\cref{sec:metrica}). Il confronto con i tetti della roofline è in
-\cref{sec:gpu-riepilogo}.
+(campagna~B, \cref{sec:gruppi}), con i GFLOPS calcolati sul tempo del nucleo. 
 
 \subsection{Modello di programmazione CUDA}\label{sec:cuda-modello}
 
 Un \emph{kernel} come già detto è una funzione eseguita sulla GPU da molti thread in
 parallelo. I thread sono raggruppati in \emph{blocchi}, fino a 1024 thread
-ciascuno, e i blocchi formano la \emph{griglia}. La GPU assegna ogni blocco a
+ciascuno, la GPU assegna ogni blocco a
 uno SM, che lo esegue a gruppi di 32 thread, i \emph{warp}: i 32 thread di un
 warp eseguono la stessa istruzione nello stesso momento, ciascuno sui propri
 dati. Per questo il warp, e non il singolo thread, è l'unità su cui ragionare
-per gli accessi in memoria (\cref{sec:coalescenza}) e per la suddivisione del
-lavoro (\crefrange{sec:thread-row}{sec:warp-smem}).
+per gli accessi in memoria e per la suddivisione del
+lavoro.
 
 Il \emph{lancio} di un kernel è \emph{asincrono}: la CPU prosegue subito,
 mentre la GPU lavora, e per sapere quando il kernel è terminato serve una
@@ -1298,7 +1195,7 @@ L1 conserva i dati.
 tra loro, ad esempio lo stesso elemento $j$ di 32 righe diverse di $A$, ogni
 thread tocca un settore diverso: il warp legge 32 settori, cioè
 \SI{1024}{byte},  con un'efficienza del \SI{25}{\percent} in
-\texttt{double} e del \SI{12.5}{\percent} in \texttt{float}. Questo significa andare fino a quattro volte più lenti.
+\texttt{double} e del \SI{12.5}{\percent} in \texttt{float}. Questo significa andare fino a quattro volte più lenti in \texttt{double} e otto in \texttt{float}.
 
 Il criterio che guida la suddivisione del lavoro tra i thread
 (\crefrange{sec:thread-row}{sec:warp-smem}) è quindi che i thread di uno
@@ -1354,7 +1251,7 @@ correggono uno alla volta:
         parte inattiva.
 \end{itemize}
 
-\paragraph{Risultato.} \texttt{thread\_row} si ferma intorno a 37~GFLOPS,
+\paragraph{Risultato:} \texttt{thread\_row} non scala, si ferma intorno a 37~GFLOPS,
 qualunque sia $k$ (\cref{tab:ris-kernel}). Non migliora con $k$ perché rilegge
 la matrice $A$ una volta per ogni colonna di $X$: più cresce $k$, più lavoro
 fa, ma anche più dati legge, e il rapporto tra i due non cambia. In più le sue
@@ -1362,7 +1259,7 @@ letture non sono coalescenti.
 
 \subsection{Un warp per riga: \texttt{warp\_row}}\label{sec:warp-row}
 
-Il secondo kernel assegna un warp intero, cioè 32 thread, a ogni riga di $A$, e ogni blocco contiene 8 warp, quindi 256 thread e 8 righe. Il kernel corregge i
+Il secondo kernel sfrutta i warp , assegnandone uno, cioè 32 thread, a ogni riga di $A$, e ogni blocco contiene 8 warp, quindi 256 thread e 8 righe. Il kernel corregge i
 tre difetti di \texttt{thread\_row}.
 
 \paragraph{Lettura coalescente di $A$.} I 32 thread del warp, detti
@@ -1720,7 +1617,7 @@ for (int off = WARP_SIZE / 2; off > 0; off /= 2) {
 \paragraph{Più parallelismo.} I thread sono ora 32 per riga invece di uno: a
 parità di $M$ la GPU dispone di 32 volte più lavoro in parallelo.
 
-\paragraph{$k$ noto solo a tempo di esecuzione.} Gli accumulatori devono stare
+\paragraph{$k$ noto solo a tempo di esecuzione:} per andare al massimo gli accumulatori devono stare
 nei registri, ma un array con dimensione variabile non può: il compilatore lo
 sposterebbe nella \emph{local memory}, che fisicamente è memoria globale, e
 quindi lenta. Il kernel è perciò un \emph{template} sul numero di colonne
@@ -1774,13 +1671,11 @@ di \texttt{warp\_row} calano all'aumentare di $k$.
     coalescente.}\label{fig:letture-x}
 \end{figure}
 
-\paragraph{Risultato.} \texttt{warp\_row} fa un salto di quasi 10 volte
+\paragraph{Risultato.} nonostante \texttt{warp\_row} faccia un salto di quasi 10 volte
 rispetto a \texttt{thread\_row}: 296~GFLOPS a $k = 3$ e 348 a $k = 6$, molto
-vicino ai tetti (305 e 374). Poi però crolla al crescere di $k$: 178 a $k = 8$
+vicino ai tetti (305 e 374) crolla al crescere di $k$: 178 a $k = 8$
 e 91 a $k = 32$. È l'effetto delle letture non coalescenti di $X$ descritte
-sopra, che diventano tanto più costose quanto più $X$ è larga. Il kernel
-successivo risolve il problema.
-
+sopra, che diventano tanto più costose quanto più $X$ è larga. 
 
 \subsection{X trasposta: \texttt{warp\_row\_xt}}\label{sec:warp-xt}
 
@@ -1807,27 +1702,14 @@ for (int j = lane; j < N; j += WARP_SIZE) {
 }
 \end{lstlisting}
 
-\paragraph{Perché non tenere $X$ trasposta ovunque.} Il layout migliore
-dipende da chi legge. La parte MPI e la CPU usano $X$ row-major: le righe
-consecutive formano un blocco contiguo per il broadcast (\cref{sec:distribuzione}), e
-sulla CPU le righe contigue servono ai registri vettoriali (\cref{sec:cpu}).
-La trasposta si crea quindi solo sulla GPU, dove serve.
-
-\paragraph{Dove e quanto costa.} La trasposizione è una preparazione dei dati
+La trasposizione è una preparazione dei dati
 di ingresso, come la copia di $X$ sulla GPU: il backend la esegue in
 \texttt{be\_set\_x}, subito dopo la copia, quindi è esclusa dal tempo del
-nucleo e misurata insieme alla copia (\cref{sec:metrica}). Il suo costo è
-piccolo, perché legge e scrive $N k$ elementi, contro gli $M N$ elementi di $A$
-letti dal calcolo. Il kernel di trasposizione usa un thread per elemento:
-thread consecutivi scrivono elementi consecutivi di $X^T$, quindi le scritture sono coalescenti, mentre le letture da $X$ hanno passo $k$, piccolo, e restano in
-poche linee di cache.
+nucleo e misurata insieme alla copia (\cref{sec:fasi}).
+Le righe di $X^T$ sono lunghe $N$, come
+quelle di $A$, e ricevono lo stesso padding a \SI{128}{byte}.
 
-\paragraph{Allineamento di $X^T$.} Le righe di $X^T$ sono lunghe $N$, come
-quelle di $A$, e ricevono lo stesso padding a \SI{128}{byte}
-(\cref{sec:padding}).
-
-\paragraph{Risultato.} \texttt{warp\_row\_xt} risolve proprio questo
-problema e non crolla più: 298~GFLOPS a $k = 3$, cioè il \SI{98}{\percent} del
+\paragraph{Risultato.} \texttt{warp\_row\_xt} risolve il problema della $X$ non coalescente: 298~GFLOPS a $k = 3$, cioè il \SI{98}{\percent} del
 tetto della memoria, e tra 350 e 354 per tutti i $k$ da 6 a 32, cioè il
 \SIrange{94}{95}{\percent} del picco di calcolo. È il kernel migliore e lavora
 praticamente al limite della GPU.
@@ -1835,23 +1717,7 @@ praticamente al limite della GPU.
 \subsection{Memoria shared: \texttt{warp\_row\_smem}}\label{sec:warp-smem}
 
 Il quarto kernel mantiene lo schema di \texttt{warp\_row\_xt} e cambia il punto
-da cui i warp leggono $X$.
-
-\paragraph{Il problema.} Un blocco contiene 8 warp, cioè 8 righe diverse di
-$A$, ma la $X$ che leggono è la stessa: allo stesso passo ognuno degli 8 warp
-chiede gli stessi elementi di $X^T$ (\cref{fig:smem}). Gli stessi valori
-vengono richiesti 8
-volte, e a servirli è la cache, se li trova. Il traffico verso $X$ non è
-piccolo: a ogni giro un warp legge 32 elementi di $A$ e $32 K_C$ elementi di
-$X^T$, quindi le richieste per $X$ sono $K_C$ volte quelle per $A$. Con
-$k = 32$ in \texttt{double} e $N = 16384$, $X^T$ occupa \SI{4}{MiB}, quanto
-l'intera cache L2.
-
-\paragraph{Dimensione del tile.} Un tile è la porzione di $X^T$ che il blocco
-tiene in memoria shared in un dato momento: $K_C$ righe da $T_C$ colonne, cioè
-$K_C\,T_C$ elementi. Conviene che sia grande, perché ogni tile richiede un
-caricamento e due sincronizzazioni, ma la memoria shared è limitata, e la
-dimensione va scelta di conseguenza.
+da cui i warp leggono $X$ sfruttando la memoria condivisa
 
 \begin{figure}[H]
   \centering
@@ -1911,7 +1777,7 @@ dimensione va scelta di conseguenza.
     dati.}\label{fig:smem}
 \end{figure}
 
-\paragraph{La soluzione.} Il blocco carica $X$ una sola volta nella
+\paragraph{La soluzione.} Un blocco carica $X$ una sola volta nella
 \emph{memoria shared}, una memoria interna allo SM, condivisa dai thread del
 blocco e veloce quanto la L1, e gli 8 warp la leggono da lì. La riga viene
 percorsa a \emph{tile} di $T_C$ colonne. Per ogni tile:
@@ -1957,6 +1823,12 @@ for (int j0 = 0; j0 < N; j0 += TC) {
 }
 \end{lstlisting}
 
+\paragraph{Dimensione del tile:} Un tile è la porzione di $X^T$ che il blocco
+tiene in memoria shared in un dato momento: $K_C$ righe da $T_C$ colonne, cioè
+$K_C\,T_C$ elementi. Conviene che sia grande, perché ogni tile richiede un
+caricamento e due sincronizzazioni, ma la memoria shared è limitata, e la
+dimensione va scelta di conseguenza.
+
 Il limite è fissato a \SI{16}{KiB} per blocco. Uno SM dispone di
 \SI{64}{KiB} di shared e ospita al più 4 blocchi da 256 thread: con
 \SI{16}{KiB} ciascuno i 4 blocchi ci stanno tutti, e la shared non riduce il
@@ -1982,18 +1854,15 @@ chiedono nello stesso momento indirizzi diversi dello stesso banco si ha un
 \emph{conflitto}: le richieste vengono servite una dopo l'altra, e la lettura
 rallenta.
 
-Elementi consecutivi in memoria appartengono a banchi consecutivi. In questo
+Ad ogni modo elementi consecutivi in memoria appartengono a banchi consecutivi. In questo
 kernel le 32 lane di un warp leggono 32 elementi consecutivi della stessa riga
-del tile (\cref{lst:warp-smem}): le richieste si distribuiscono in modo
-uniforme su tutti i banchi, e non ci sono conflitti evitabili. In
-\texttt{double} un warp chiede \SI{256}{byte}, il doppio di quanto i banchi
-servono in una passata(32 banchi da 4 = 128 byte), ne servono quindi due, che è il minimo possibile.
+del tile le richieste si distribuiscono in modo
+uniforme su tutti i banchi, e non ci sono conflitti evitabili.
 
-\paragraph{Nessuna uscita anticipata.} Negli altri kernel i warp dell'ultimo
-blocco senza una riga da calcolare escono subito. Qui non possono:
+Negli altri kernel i warp dell'ultimo blocco senza una riga da calcolare escono subito. Qui non possono:
 \texttt{\_\_syncthreads()} attende tutti i thread del blocco, e se alcuni
-fossero già usciti il comportamento sarebbe indefinito. I warp senza riga
-partecipano quindi al caricamento e alle barriere, e saltano solo il calcolo.
+fossero già usciti il comportamento sarebbe indefinito. I \texttt{warp senza riga
+partecipano quindi al caricamento e alle barriere, e saltano solo il calcolo}.
 
 \paragraph{Risultato.} \texttt{warp\_row\_smem} va quasi come
 \texttt{warp\_row\_xt}, ma sempre un po' meno, fino a 331 contro 352 a
@@ -2015,46 +1884,21 @@ progetto la voce principale da tenere in registro sono gli accumulatori: $K_C$ v
 ciascuno di due registri in \texttt{double}. Con $k = 32$ in \texttt{double} i
 soli accumulatori occupano già 64 registri.
 
-\paragraph{\texttt{L'utilizzo di \#pragma unroll:}} I registri non si possono
-indicizzare con una variabile: un array sta nei registri solo se, per ogni
-accesso, il compilatore conosce l'indice già in compilazione. Il ciclo
-\begin{center}
-  \texttt{for (c = 0; c < KC; c++) acc[c] += \dots}
-\end{center}
-usa invece un indice variabile, $c$. \texttt{\#pragma unroll} lo sostituisce
-con $K_C$ istruzioni separate, \texttt{acc[0] += \dots},
-\texttt{acc[1] += \dots}, e così via, ciascuna con un indice costante. Per
-questo tutti i cicli sulle colonne sono srotolati completamente.
+\paragraph{L'utilizzo di \texttt{\#pragma unroll}.} Un array sta nei registri
+solo se il compilatore conosce ogni indice in compilazione. Il ciclo
+\texttt{for (c = 0; c < KC; c++) acc[c] += \dots} usa invece un indice
+variabile: \texttt{\#pragma unroll} lo sostituisce con $K_C$ istruzioni a
+indice costante (\texttt{acc[0]}, \texttt{acc[1]}, \dots). Per questo i cicli
+sulle colonne sono srotolati completamente.
 
-\paragraph{Il costo dello srotolamento:} Srotolare può però
-aumentare i registri usati. In \texttt{warp\_row\_smem} due cicli si ripetono
-per ogni tile:
-\begin{itemize}
-  \item il \emph{caricamento}, in cui ogni thread copia in shared più elementi
-        di $X^T$;
-  \item il \emph{calcolo}, in cui ogni warp scorre il tile.
-\end{itemize}
-Se anche questi vengono srotolati completamente, il compilatore si accorge che
-le posizioni da cui ogni thread legge sono le stesse in ogni tile, spostate
-solo dell'inizio del tile: calcola allora tutti quegli indirizzi una volta
-sola, prima di cominciare, e li tiene in registri per tutta l'esecuzione. Ogni
-thread deve quindi conservare, oltre agli accumulatori, un indirizzo per ogni
-elemento che carica in un tile, e il loro numero cresce con $K_C$: a $k = 32$
-in \texttt{double} i registri superano di molto il limite di 64, e sullo SM
-entra un solo blocco.
-
-\paragraph{Srotolare solo in parte, il compromesso:} Con
-\texttt{\#pragma unroll 4} sul caricamento e \texttt{\#pragma unroll 2} sul
-calcolo, il compilatore srotola 4 e 2 iterazioni alla volta: restano
-abbastanza letture in corso per tenere occupata la memoria, ma gli indirizzi
-da conservare nei registri sono pochi. Si resta così entro 64 registri, cioè 4
-blocchi per SM, per ogni $k$ tranne $k = 32$ in \texttt{double}, dove i soli
-accumulatori occupano già 64 registri: servono 124 registri e si hanno 2
-blocchi per SM, come in \texttt{warp\_row\_xt}.
-
-\paragraph{Spill.} Se un thread avesse bisogno di più registri di quanti
-l'hardware ne permette, il compilatore sposterebbe alcuni valori nella
-\emph{local memory} (\emph{spill}), con lo stesso costo della memoria globale.
+\paragraph{Il costo dello srotolamento.} In \texttt{warp\_row\_smem}, srotolare
+del tutto anche i cicli di caricamento e di calcolo del tile porta il
+compilatore a precalcolare e tenere in registri un indirizzo per ogni elemento
+del tile: a $k = 32$ in \texttt{double} i registri superano di molto 64 e sullo
+SM entra un solo blocco, si è optato quindi per uno srotolamento parziale.
+Se i registri non bastassero del tutto, il compilatore
+sposterebbe alcuni valori nella \emph{local memory} (\emph{spill}), lenta
+quanto la memoria globale.
 
 \subsection{Confronto con cuBLAS}\label{sec:cublas}
 
@@ -2102,18 +1946,20 @@ Poiché il lancio di un kernel è asincrono
 \end{enumerate}
 Per un $k$ generico il calcolo è diviso in più kernel, uno per fetta di colonne
 (\cref{sec:warp-row}): i due eventi racchiudono l'intera sequenza, quindi il
-tempo misurato è quello di tutte le fette. Questa misura è riportata dal
-programma accanto al tempo misurato con l'orologio della CPU, e le differenze tra
-le due, rilevanti quando più processi condividono la GPU, sono discusse in
-\cref{sec:misure}.
+tempo misurato è quello di tutte le fette.
 
 \subsection{Riepilogo dei kernel GPU}\label{sec:gpu-riepilogo}
 
 La \cref{tab:ris-kernel} e la \cref{fig:kernel-k} riassumono i GFLOPS
-di tutti i kernel GPU. \texttt{thread\_row} e \texttt{warp\_row} sono misurati
-solo in \texttt{double}: sono tappe intermedie, già superate da
-\texttt{warp\_row\_xt}, e i loro limiti ($A$ riletta $k$ volte, accessi non
-coalescenti) dipendono dal modo di leggere la memoria, non dalla precisione.
+di tutti i kernel GPU. In \texttt{float} \texttt{thread\_row} va circa 1,9 volte
+più veloce che in \texttt{double}, perché legge la metà dei byte, ma resta
+piatto e lontano dal tetto: il suo limite è il modo di leggere $A$, non la
+precisione. \texttt{warp\_row} raggiunge il tetto solo a $k = 3$
+(596~GFLOPS) e poi crolla in modo irregolare, soprattutto a $k = 8$ e
+$k = 32$, dove il passo tra le righe di $X$ lette dalle lane è una potenza di
+2: a $k = 32$ fa 92~GFLOPS, 20 volte meno di \texttt{warp\_row\_xt}, contro le
+4 volte del \texttt{double}. In \texttt{float} il limite è la memoria, e il
+modo di leggere $X$ pesa di più.
 
 \begin{table}[H]
   \centering
@@ -2129,6 +1975,8 @@ coalescenti) dipendono dal modo di leggere la memoria, non dalla precisione.
     \texttt{warp\_row\_smem}& \texttt{double} & 296 &  346 &  348 &  348 &  331 \\
     cuBLAS                  & \texttt{double} &  16 &   31 &   41 &  102 &  162 \\
     \midrule
+    \texttt{thread\_row}    & \texttt{float}  &  70 &   69 &   69 &   68 &   67 \\
+    \texttt{warp\_row}      & \texttt{float}  & 596 &  876 &  362 &  544 &   92 \\
     \texttt{warp\_row\_xt}  & \texttt{float}  & 600 & 1174 & 1538 & 1698 & 1883 \\
     \texttt{warp\_row\_smem}& \texttt{float}  & 597 & 1156 & 1468 & 1605 & 1674 \\
     cuBLAS                  & \texttt{float}  & 429 &  841 & 1101 & 2759 & 4285 \\
@@ -2168,6 +2016,8 @@ coalescenti) dipendono dal modo di leggere la memoria, non dalla precisione.
 \node[font=\scriptsize, text=black!60, anchor=south east] at (axis cs:33,376) {tetto};
 \nextgroupplot[title={\texttt{float}}, ymin=0, ymax=7000]
 \addplot[black!50, dashed, thin, domain=3:32, samples=2, forget plot] {407*x/2};
+\addplot[gray, mark=x] coordinates {(3,70) (6,69) (8,69) (20,68) (32,67)};
+\addplot[blue!45, mark=triangle*] coordinates {(3,596) (6,876) (8,362) (20,544) (32,92)};
 \addplot[blue!70!black, mark=*] coordinates {(3,600) (6,1174) (8,1538) (20,1698) (32,1883)};
 \addplot[teal, mark=diamond*] coordinates {(3,597) (6,1156) (8,1468) (20,1605) (32,1674)};
 \addplot[red!70!black, mark=square*] coordinates {(3,429) (6,841) (8,1101) (20,2759) (32,4285)};
@@ -2215,10 +2065,10 @@ prodotto tra matrici, non per multivettori con poche colonne. In
 
 La traccia chiede una parallelizzazione interna al processo in OpenMP o in CUDA
 e non prevede una versione che usi solo la CPU. Questa versione è stata
-sviluppata comunque, sia per averre un termine di paragone con la GPU, 
+sviluppata comunque, sia per avere un termine di paragone con la GPU, 
 sia per una questione di \emph{hardware del server},
-che ha una sola GPU ma 20 core fisici: una versione che usa solo MPI 
-permette di sfruttare tutti i core, mentre nella versione
+che ha una sola GPU ma 20 core fisici suggerendo una versione che usi solo MPI 
+permettendo di sfruttare tutti i core, mentre nella versione
  CUDA usare più processi limiterebbe la run a causa della condivisione dell'unica GPU.
 
 In questa versione ogni processo calcola il proprio blocco su un solo core, e
@@ -2229,7 +2079,7 @@ $Y$ si trovano già nella memoria della CPU. Il backend legge $X$ direttamente
 dal buffer di \texttt{mxm.c}, senza copiarla, mentre $Y$ viene solo copiata nel
 buffer della riduzione. I kernel CPU sono misurati sulla
 stessa matrice dei kernel GPU, $16384 \times 16384$, con 20 processi su una
-griglia $4 \times 5$ (campagna~B).
+griglia $4 \times 5$.
 
 \subsection{Versione di partenza: \texttt{cpu\_row}}\label{sec:cpu-row}
 
@@ -2240,7 +2090,7 @@ moltiplicato per l'intera riga $j$ di $X$, aggiornando i $k$ accumulatori della
 riga $i$ di $Y$, in questo modo quindi l'intera matrice $A$ attraversa la memoria una sola volta.
 
 Come \texttt{thread\_row} sulla GPU, il kernel è volutamente semplice e fa da
-riferimento. Presenta due limiti, e il prossimo kernel risolve il primo:
+riferimento. Presenta due limiti, che il prossimo kernel risolve in parte:
 \begin{itemize}
   \item \emph{accumulatori in memoria}: $k$ è noto solo a tempo di esecuzione,
         quindi gli accumulatori stanno in un array in memoria, cioè nella cache
@@ -2301,6 +2151,20 @@ dove \texttt{cpu\_row} cala). Passa da 50~GFLOPS a $k = 3$ a 133 a $k = 8$.
 Oltre cresce poco, fino a circa 150 a $k = 20$ e $k = 32$: è il secondo limite,
 che resta.
 
+\begin{table}[H]
+  \centering
+  \caption{GFLOPS del nucleo dei kernel CPU (campagna~B,
+    $16384 \times 16384$, 20 processi su griglia $4 \times 5$).}\label{tab:ris-kernel-cpu}
+  \begin{tabular}{llrrrrr}
+    \toprule
+    Kernel & Precisione & $k=3$ & $k=6$ & $k=8$ & $k=20$ & $k=32$ \\
+    \midrule
+    \texttt{cpu\_row}      & \texttt{double} & 46 &  73 & 100 &  71 & 123 \\
+    \texttt{cpu\_row\_reg} & \texttt{double} & 50 & 101 & 133 & 149 & 146 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
 \subsection{Binding dei processi e NUMA}\label{sec:binding}
 
 La versione CPU si lancia con un processo per core, legato al proprio core:
@@ -2327,13 +2191,8 @@ propria memoria, e la banda complessiva è quella di entrambi.
 Nelle misure i processi CPU sono lanciati attraverso lo script
 \texttt{mem\_locale.sh}, che con \texttt{numactl -{}-membind} vincola la
 memoria di ogni processo al proprio socket: senza il vincolo, se la memoria
-locale è occupata dalla cache dei file di altri utenti, Linux alloca
+locale è occupata dalla cache dei file di altri utenti, potrebbero essere allocati
 sull'altro socket.
-
-\paragraph{Hyper-threading e versione CUDA.} Si usano solo i 20 core fisici,
-uno per processo. Grazie a \texttt{reorder = 0} (\cref{sec:griglia}) il legame
-tra posizione nella griglia e core resta noto. La versione CUDA invece si lancia
-senza binding.
 
 \subsection{Confronto con la GPU}\label{sec:cpu-gpu}
 
@@ -2348,7 +2207,6 @@ di calcolo, mentre la CPU sale fino a $k = 8$ e poi si ferma intorno a
 \section{Metodologia di misura}\label{sec:misure}
 
 \subsection{Fasi misurate}\label{sec:fasi}
-
 A ogni invocazione del nucleo, ogni processo misura separatamente le fasi
 seguenti con l'orologio di MPI (\texttt{MPI\_Wtime}). Tra parentesi è
 indicata la colonna corrispondente nel CSV prodotto dal programma.
@@ -2375,6 +2233,9 @@ ed è il tempo con cui si calcolano i GFLOPS (\cref{sec:metrica}, CSV:
 \texttt{gflops\_core}). Il programma ne calcola anche una versione sul solo
 calcolo, per valutare i kernel indipendentemente dalle comunicazioni (CSV:
 \texttt{gflops\_compute}).
+Le comunicazioni MPI sono quindi comprese nel tempo misurato: in un prodotto
+distribuito, distribuire $X$ e combinare i contributi parziali fanno parte del
+calcolo.
 
 Vengono inoltre riportate tre misure accessorie:
 \begin{itemize}
@@ -2390,11 +2251,7 @@ Vengono inoltre riportate tre misure accessorie:
         invocazioni (\cref{sec:dati}, CSV: \texttt{t\_pre}).
 \end{itemize}
 
-Come già introdotto, il calcolo si misura con l'orologio della CPU prima e dopo
-\texttt{be\_compute}, che ritorna solo a calcolo terminato: l'intervallo
-comprende così tutto ciò che il processo attende per avere il risultato,
-compresa l'eventuale attesa della GPU occupata da altri processi
-(\cref{sec:eventi-orologio}). Ogni invocazione inizia con una barriera
+Ogni invocazione inizia con una barriera
 (\texttt{MPI\_Barrier}), così che tutti i processi partano insieme e i loro
 tempi siano confrontabili.
 
@@ -2411,7 +2268,7 @@ la loro media è il tempo medio per invocazione richiesto dalla traccia.
 
 Facendo prima la media di ogni processo e poi il massimo tra le
 medie, si sottostimerebbe il tempo quando il processo più lento cambia da
-un'invocazione all'altra. Per esempio, con due processi e due invocazioni.
+un'invocazione all'altra. Per esempio, con due processi e due invocazioni:
 
 \begin{table}[H]
   \centering
@@ -2461,16 +2318,10 @@ Le statistiche complete si riportano per il tempo del nucleo e per il calcolo, m
 
 \subsection{Eventi CUDA e orologio}\label{sec:eventi-orologio}
 
-Sulla GPU il tempo di calcolo si può misurare in due modi, e il programma li
-riporta entrambi:
-\begin{itemize}
-  \item \emph{a orologio}: \texttt{MPI\_Wtime} prima e dopo
-        \texttt{be\_compute}, sulla CPU, cioè il tempo che il processo attende per
-        avere il risultato (CSV: \texttt{t\_compute\_mean});
-  \item \emph{con gli eventi CUDA}: il tempo trascorso sulla GPU tra l'inizio e
-        la fine del kernel (\cref{sec:h2d}, CSV: \texttt{t\_compute\_dev}).
-\end{itemize}
-Queste misure differiscono a seconda del caso di utilizzo della GPU ed è importante ragionare sulle implicazioni di ciascuna.
+Sulla GPU il programma riporta due misure del calcolo: a
+orologio, cioè il tempo che il processo attende per avere il risultato, e con
+gli eventi CUDA, cioè il tempo del solo kernel (\cref{sec:h2d}). Le due misure
+coincidono solo se la GPU non è condivisa.
 
 \paragraph{GPU in uso esclusivo.} Con un solo processo le due misure
 differiscono solo per il costo del lancio e della sincronizzazione, pochi
@@ -2517,7 +2368,7 @@ riscaldamento serve a due scopi:
 
 \paragraph{Un numero fisso di invocazioni non basta.} Le dimensioni misurate
 vanno da $2048 \times 2048$ a $16384 \times 16384$: alla più piccola due
-invocazioni durano una frazione di millisecondo, alla più grande cento volte di
+invocazioni durano una frazione di millisecondo, alla più grande circa 64 volte di
 più. Un numero fisso di invocazioni di riscaldamento per qualsiasi dimensione non sarebbe la best-practice.
 Sul server la stessa
 configurazione dava \SI{286}{GFLOPS} o \SI{340}{GFLOPS} con due invocazioni di
@@ -2536,9 +2387,7 @@ quando il riscaldamento è finito, e \emph{comunica la decisione agli altri con
 un \texttt{MPI\_Bcast}} dopo ogni invocazione di riscaldamento
 (\cref{lst:warmup}). Il riscaldamento prosegue finché non sono state eseguite
 almeno \texttt{-W} invocazioni e non sono trascorsi almeno \texttt{-T} secondi,
-misurati sull'orologio del processo~0. Nonostante la condizione è calcolata da tutti i
-processi, il broadcast la sostituisce con quella del processo~0: tutti
-escono dal riscaldamento alla stessa invocazione. Questo è necessario perché
+misurati sull'orologio del processo~0. Questo è necessario perché
 ogni invocazione contiene comunicazioni collettive, e tutti i processi devono
 eseguirne lo stesso numero. Il numero di invocazioni di riscaldamento
 effettivamente eseguite è riportato nell'output (CSV: \texttt{n\_warmup}).
@@ -2662,7 +2511,7 @@ Per ogni riga:
 \end{enumerate}
 Alla fine una sola \texttt{MPI\_Allreduce} somma i contributi di tutti i
 processi (quelli fuori dalla colonna~0 contribuiscono con zero), e dalle due
-somme si ricava l'errore relativo (\cref{sec:errore}).
+somme si ricava l'errore relativo.
 
 \subsection{Misura dell'errore}\label{sec:errore}
 
@@ -2670,9 +2519,9 @@ somme si ricava l'errore relativo (\cref{sec:errore}).
 differenza tra il risultato $Y$ e il riferimento $Y_{\text{ref}}$ in un solo
 numero:
 \[
-  \text{errore} = \frac{\lVert Y - Y_{\text{ref}} \rVert_F}{\lVert Y_{\text{ref}} \rVert_F} .
+  \text{errore} = \frac{\lVert Y - Y_{\text{ref}} \rVert_2}{\lVert Y_{\text{ref}} \rVert_2} .
 \]
-Ovvero, la radice quadrata della somma dei
+La norma di Frobenius di una matrice è la radice quadrata della somma dei
 quadrati di tutti i suoi elementi.
 
 \paragraph{Tolleranza ed Errori:} Si è deciso di accettare il risultato se
@@ -2758,8 +2607,8 @@ Lo script verifica la correttezza e non le prestazioni per questo disattiva il
 riscaldamento a tempo (\texttt{-T 0}), che allungherebbe solo il collaudo.
 Tutte le 166 prove sono superate.
 
-Il \cref{lst:test} riporta un estratto dell'output della batteria, eseguita sul
-server il 6 novembre 2026.
+Il \cref{lst:test} riporta un estratto dell'output della batteria eseguita sul
+server.
 
 \begin{lstlisting}[language={}, basicstyle=\ttfamily\scriptsize, numbers=none, caption={Estratto dell'output di \texttt{run\_tests.sh} (\texttt{...} = righe omesse; spazi di allineamento ridotti).}, label={lst:test}]
 == 1. compilazione
@@ -2792,7 +2641,7 @@ domanda. Ogni gruppo è descritto da un \emph{file di configurazione} in
 \texttt{bench/config/} ed eseguito da un unico script,
 \texttt{bench/campagna.sh}: una campagna si ripete così con un solo comando,
 sempre con gli stessi parametri. La \cref{tab:conf} riporta i gruppi
-nell'ordine in cui vengono eseguiti, insieme a due verifiche mirate che hanno
+nell'ordine in cui vengono eseguiti, insieme a una verifica mirata che ha
 uno script proprio.
 
 \begin{table}[H]
@@ -2807,9 +2656,9 @@ uno script proprio.
     B & \texttt{B\_kernel.conf} &
       \textbf{Quanto vale ogni ottimizzazione?} $16384 \times 16384$, tutti i
       $k$ della traccia. In \texttt{double} tutti i kernel GPU, cuBLAS e i due
-      kernel CPU con 20 processi. In \texttt{float} \texttt{warp\_row\_xt},
-      \texttt{warp\_row\_smem} e cuBLAS. Si lancia per primo, perché decide il
-      kernel GPU usato dagli altri (risultati nelle \cref{sec:gpu,sec:cpu}). & 50 \\
+      kernel CPU con 20 processi. In \texttt{float} tutti i kernel GPU e
+      cuBLAS. Si lancia per primo, perché decide il
+      kernel GPU usato dagli altri (risultati nelle \cref{sec:gpu,sec:cpu}). & 60 \\
     \hline
     A & \texttt{A\_finale.conf} &
       \textbf{Quanto va il progetto sulle dimensioni della traccia?} Kernel GPU
@@ -2822,10 +2671,14 @@ uno script proprio.
       (\cref{sec:banda}). & 4 \\
     \hline
     D & \texttt{D\_mpi\_gpu.conf} &
-      \textbf{Più processi aiutano la versione MPI + CUDA con una sola GPU, e
-      come scalerebbe con una GPU per processo?} $16384 \times 16384$, kernel migliore,
-      $k = 8$, griglie $1 \times 1$, $2 \times 1$ e $2 \times 2$, in modalità
-      concorrente e a nodi emulati. & 5 \\
+      \textbf{Più processi aiutano la versione MPI + CUDA con una sola GPU, quanto
+      conta la forma della griglia, e come scalerebbe con una GPU per processo?}
+      Kernel migliore. Matrice $16384 \times 16384$, $k = 8$ e 32, griglie da 1 a 8
+      processi ($1 \times 1$, $2 \times 1$; $2 \times 2$, $4 \times 1$, $1 \times 4$;
+      $2 \times 4$, $4 \times 2$, $8 \times 1$, $1 \times 8$). Matrici alta
+      $49152 \times 16384$ e larga $16384 \times 32768$, $k = 8$, le stesse
+      griglie tranne $2 \times 1$. In modalità
+      concorrente e a nodi emulati. & 64 \\
     \hline
     E & \texttt{E\_padding.conf} &
       \textbf{Quanto aiuta allineare le righe?} Dimensioni 8191 e 16383, scelte
@@ -2880,18 +2733,15 @@ REPS=30
   \item compila solo gli eseguibili necessari, cioè le combinazioni di backend
         e precisione presenti nella configurazione;
   \item esegue le misure una alla volta;
-  \item salva i risultati in un unico CSV in \texttt{results/};
+  \item salva i risultati in un unico CSV in \texttt{results/}.
 \end{enumerate}
 
 \paragraph{Il kernel GPU migliore} usato dai gruppi
-A, E ed F, non è hard-coded in ciascuna configurazione, ma letto da un file unico,
+A, D ed E, non è hard-coded in ciascuna configurazione, ma letto da un file unico,
 \texttt{migliore.conf}, che viene aggiornato dopo l'esecuzione del gruppo B. La copia della
 configurazione salvata con i risultati riporta anche il kernel effettivamente
 usato: ogni CSV resta così riproducibile, anche se in seguito
 \texttt{migliore.conf} dovesse cambiare per motivi diversi.
-
-Le campagne più lunghe si lanciano con
-\texttt{nohup \dots\ \&}, così da proseguire anche se la connessione SSH cade.
 
 \subsection{Scelta delle dimensioni}\label{sec:dimensioni}
 
@@ -2988,8 +2838,7 @@ Le prestazioni crescono con la dimensione e poi si stabilizzano:
 Le matrici piccole vanno più lente per due motivi:
 \begin{itemize}
   \item con 2048 righe ci sono 2048 warp, cioè 256 blocchi, contro i 192
-        che la GPU può ospitare contemporaneamente ($48$ SM $\times$ 4; 96 a
-        $k = 32$, dove entrano 2 blocchi per SM), quindi
+        che la GPU può ospitare contemporaneamente ($48$ SM $\times$ 4), quindi
         i blocchi vengono eseguiti in due ``turni'' e nel secondo la GPU è
         occupata solo per un terzo;
   \item inoltre un'invocazione dura appena un quarto di millisecondo, e i costi
@@ -3060,36 +2909,114 @@ il lavoro in più tiene la GPU più occupata.
 \subsection{Scalabilità con MPI}\label{sec:ris-mpi}
 
 La scalabilità con MPI è misurata sulla versione MPI + CUDA, la soluzione
-finale, in cui i processi condividono l'unica GPU del server. La campagna~D misura \texttt{warp\_row\_xt} in \texttt{double} sulla matrice
-$16384 \times 16384$, con $k = 8$, da 1 a 4 processi
-(\cref{tab:ris-mpi-gpu}). Con un processo il nucleo fa 349~GFLOPS, mentre in modalità
-concorrente aggiungere processi non migliora nulla, anzi peggiora
+finale, in cui i processi condividono l'unica GPU del server. La campagna~D misura
+\texttt{warp\_row\_xt} in \texttt{double} da 1 a 8 processi
+(\cref{tab:ris-forma}). Con un processo il nucleo fa 357~GFLOPS (347 nella campagna~A: tra
+campagne diverse le misure variano di qualche punto percentuale), mentre in
+modalità concorrente aggiungere processi non migliora nulla, anzi peggiora
 leggermente. È il comportamento atteso: c'è una sola GPU, e i processi la usano
 a turno (\cref{sec:eventi-orologio}), quindi il lavoro totale è lo stesso, ma si
-aggiungono le comunicazioni e i cambi di turno. Lo speedup resta intorno a 1 (0,85--0,94).
+aggiungono le comunicazioni e i cambi di turno. Con le griglie più quadrate
+($2 \times 2$ e $4 \times 2$) lo speedup è 0,86.
+
+
+\paragraph{Forma della griglia.} La \cref{tab:ris-forma} riporta i GFLOPS
+del nucleo della stessa campagna~D in modalità concorrente, cioè con i processi
+che condividono l'unica GPU, al variare della forma della griglia: sulla matrice
+quadrata a $k = 8$ e 32, sulle matrici alta e larga a $k = 8$. A parità di
+processi, la forma decide quanto
+pesa ciascuna collettiva: con più righe cresce il broadcast di $X$, con più
+colonne la riduzione di $Y$ (\cref{sec:costo-comm}). In modalità concorrente
+però il tempo è dominato dall'alternarsi dei processi sulla GPU, e la riduzione
+comprende anche l'attesa di chi è rimasto indietro.
 
 \begin{table}[H]
   \centering
-  \caption{GFLOPS del nucleo con più processi sulla GPU (campagna~D,
-    \texttt{warp\_row\_xt}, \texttt{double}, $16384 \times 16384$, $k = 8$).}\label{tab:ris-mpi-gpu}
-  \begin{tabular}{lrrr}
+  \caption{GFLOPS del nucleo in modalità concorrente per forma della griglia
+    (campagna~D, \texttt{warp\_row\_xt}, \texttt{double}). Matrici quadrata
+    $16384 \times 16384$, alta $49152 \times 16384$ e larga
+    $16384 \times 32768$.}\label{tab:ris-forma}
+  \begin{tabular}{lrrrr}
     \toprule
-    Griglia & $1 \times 1$ & $2 \times 1$ & $2 \times 2$ \\
+    Griglia & quadrata, $k = 8$ & quadrata, $k = 32$ & alta, $k = 8$ & larga, $k = 8$ \\
     \midrule
-    concorrente  & 349 & 327 & 297  \\
-    nodi emulati & --- & 664 & 1253 \\
+    $1 \times 1$ & 357 & 356 & 360 & 359 \\
+    \midrule
+    $2 \times 2$ & 307 & 310 & 317 & 309 \\
+    $4 \times 1$ & 367 & 322 & 342 & 344 \\
+    $1 \times 4$ & 292 & 295 & 293 & 311 \\
+    \midrule
+    $2 \times 4$ & 307 & 292 & 299 & 303 \\
+    $4 \times 2$ & 308 & 309 & 312 & 333 \\
+    $8 \times 1$ & 374 & 289 & 327 & 292 \\
+    $1 \times 8$ & 286 & 259 & 258 & 297 \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-\paragraph{A nodi emulati la soluzione scala.} Per misurarlo si usano lo
-\emph{speedup} $S(P) = T(1)/T(P)$, cioè quante volte si va più veloci con $P$
-processi rispetto a uno, e l'\emph{efficienza} $E(P) = S(P)/P$, cioè quanto bene
-si sfruttano i processi. Se ogni processo avesse una GPU
-per sé, la stessa soluzione andrebbe quasi in proporzione al numero di
-processi: speedup 1,9 con 2 processi (\SI{95}{\percent}) e 3,6 con 4 sulla
-griglia $2 \times 2$ (\SI{90}{\percent}), fino a 1253~GFLOPS. È la stima di
-come andrebbe su una macchina con più GPU (\cref{sec:gpu-assign}).
+Nessuna griglia va davvero
+meglio del processo singolo: le migliori sono quelle a una sola colonna
+($4 \times 1$, $8 \times 1$), che non devono sommare $Y$ e a $k = 8$ lo
+superano di pochi punti, ma a $k = 32$ perdono anch'esse. Lo stesso
+vale per le matrici alta e larga: sul server, con una sola GPU, la forma è
+secondaria rispetto alla contesa sulla GPU.
+
+\paragraph{A nodi emulati la soluzione scala.} Con una GPU per processo lo
+speedup sarebbe 3,6 con 4 processi e 6,5 con 8, fino a
+2310~GFLOPS (\cref{sec:gpu-assign}).
+
+\paragraph{Comunicazioni a nodi emulati.} Senza attesa del turno, broadcast e
+riduzione misurano solo la comunicazione, e si possono confrontare con il
+volume previsto in \cref{sec:costo-comm} (\cref{tab:ris-comm-emulati,tab:ris-comm-rett}).
+Il modello indica bene gli estremi: la griglia quadrata è la più economica
+sulla matrice quadrata, quelle a una sola riga o colonna ($1 \times 8$,
+$1 \times 4$) le più costose, e la griglia migliore segue la forma della
+matrice ($4 \times 1$ sulla alta, $2 \times 2$ sulla larga). A parità di
+volume, però, la riduzione costa 2--3 volte il broadcast, perché oltre a
+spostare i dati deve sommarli. Conviene quindi una griglia con più righe che
+colonne: $4 \times 2$ batte $2 \times 4$, e $4 \times 1$ batte $1 \times 4$.
+Le comunicazioni crescono circa in proporzione a $k$.
+
+\begin{table}[H]
+  \centering
+  \caption{Comunicazioni e prestazioni a nodi emulati sulla matrice quadrata
+    $16384 \times 16384$ (campagna~D): tempi medi di broadcast + riduzione e
+    GFLOPS del nucleo.}\label{tab:ris-comm-emulati}
+  \begin{tabular}{lrrrr}
+    \toprule
+    & \multicolumn{2}{c}{$k = 8$} & \multicolumn{2}{c}{$k = 32$} \\
+    \cmidrule(lr){2-3}\cmidrule(lr){4-5}
+    Griglia & ms & GFLOPS & ms & GFLOPS \\
+    \midrule
+    $2 \times 2$ & 0,09 + 0,17 & 1283 & 0,57 + 0,94 & 1238 \\
+    $4 \times 1$ & 0,40 + 0,04 & 1226 & 2,36 + 0,35 & 1151 \\
+    $1 \times 4$ & 0 + 0,98    & 1053 & 0 + 4,19    & 1031 \\
+    \midrule
+    $4 \times 2$ & 0,21 + 0,10 & 2310 & 1,77 + 0,58 & 1998 \\
+    $2 \times 4$ & 0,06 + 0,38 & 2116 & 0,39 + 2,47 & 1860 \\
+    $8 \times 1$ & 0,57 + 0,03 & 1881 & 2,25 + 0,20 & 1873 \\
+    $1 \times 8$ & 0 + 1,23    & 1499 & 0 + 9,12    & 1099 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[H]
+  \centering
+  \caption{Comunicazioni a nodi emulati sulle matrici rettangolari, 4 processi,
+    $k = 8$ (campagna~D): volume in unità di $Nk$ di ciascuna matrice, tempi di
+    broadcast + riduzione e GFLOPS del nucleo.}\label{tab:ris-comm-rett}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    & \multicolumn{3}{c}{alta $49152 \times 16384$} & \multicolumn{3}{c}{larga $16384 \times 32768$} \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-7}
+    Griglia & Volume & ms & GFLOPS & Volume & ms & GFLOPS \\
+    \midrule
+    $2 \times 2$ & 4 & 0,11 + 0,51 & 1346 & 1,5 & 0,17 + 0,17 & 1326 \\
+    $4 \times 1$ & 3 & 0,46 + 0,16 & 1350 & 3   & 0,85 + 0,04 & 1222 \\
+    $1 \times 4$ & 9 & 0 + 2,82    & 1069 & 1,5 & 0 + 0,98    & 1216 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \subsection{Padding}\label{sec:ris-padding}
 La campagna~E confronta
@@ -3118,14 +3045,6 @@ esempio con blocchi non consecutivi in memoria.
 
 \subsection{Effetti sulla misura}\label{sec:ris-effetti}
 \begin{itemize}
-  \item \textbf{La frequenza della GPU.} \texttt{frequenza.sh} ripete tre volte
-        la stessa configurazione ($8192 \times 8192$, $k = 6, 8, 20$) con un
-        riscaldamento breve (2 invocazioni ciascuno) e uno lungo (200 ciascuno). A $k = 20$, con
-        quello breve le prime due ripetizioni danno 286 e 285~GFLOPS e la terza
-        340, con quello lungo tutte circa 339: un \SI{19}{\percent} di
-        differenza dovuto solo alla frequenza, che sale dopo un periodo di
-        lavoro continuo. Da qui il riscaldamento a tempo
-        (introdotto in \cref{sec:riscaldamento}).
   \item \textbf{I trasferimenti esclusi dal tempo.} Le copie di $X$ verso la
         GPU e di $Y$ verso la CPU, escluse dal tempo del nucleo come chiede la
         traccia, pesano circa il \SI{5}{\percent} del
@@ -3154,7 +3073,7 @@ esempio con blocchi non consecutivi in memoria.
   \item La GPU è da 6 volte più veloce della CPU a $k = 3$ a 2,4 volte a
         $k = 32$.
   \item Con MPI, a nodi emulati la
-        versione GPU scalerebbe quasi linearmente (speedup 3,6 su 4 processi),
+        versione GPU scalerebbe quasi linearmente (speedup 3,6 su 4 processi e 6,5 su 8),
         mentre sul server reale, con una sola GPU, più processi non portano
         vantaggi.
 \end{itemize}
@@ -3184,27 +3103,20 @@ esempio con blocchi non consecutivi in memoria.
 \paragraph{Sviluppi futuri.}
 \begin{itemize}
   \item \emph{Più righe per warp sulla GPU.} In \texttt{float}, a $k$ grande,
-        \texttt{warp\_row\_xt} è probabilmente limitato dalle letture di $X$
-        dalla cache, e cuBLAS lo supera (\cref{sec:gpu-riepilogo}). Se ogni warp
-        calcolasse $R$ righe insieme, ogni valore di $X$ letto servirebbe $R$
-        righe. In cambio i warp scendono a $M/R$ e
-        ogni thread tiene $R \times k$ accumulatori, quindi sullo SM entrano
-        meno warp: conviene solo con $k$ grande. Non è stato implementato perché
-        la soluzione finale usa il \texttt{double}, dove \texttt{warp\_row\_xt}
-        è già al \SIrange{94}{95}{\percent} del picco di calcolo: servirebbe
-        solo in \texttt{float}.
-  \item \emph{MPI CUDA-aware.} Con un'installazione di MPI capace di leggere
-        direttamente la memoria della GPU, le copie di $X$ e $Y$ attraverso la
-        CPU sparirebbero (\cref{sec:calcpar}), e su matrici piccole pesano fino a
-        circa il \SI{40}{\percent} del tempo (\cref{sec:ris-effetti}).
-  \item \emph{Più processi sulla stessa GPU con MPS.} Il servizio MPS di NVIDIA
-        permetterebbe ai kernel di processi diversi di essere eseguiti insieme
-        invece che a turno (\cref{sec:eventi-orologio}).
-  \item \emph{Verifiche più dirette.} Alcune spiegazioni, come l'effetto ridotto del padding e il
-        limite di \texttt{warp\_row\_xt} in \texttt{float} a $k$ grande, sono
-        ipotesi coerenti con
-        i dati ma non misurate: si potrebbero confermare con i contatori
-        dell'hardware o con il profiler.
+        far calcolare a ogni warp più righe insieme farebbe riusare ogni valore
+        di $X$ letto, a costo di più registri per thread.
+  \item \emph{MPI CUDA-aware.} Eliminerebbe le copie di $X$ e $Y$ attraverso la
+        CPU, che sulle matrici piccole pesano fino a circa il
+        \SI{40}{\percent} del tempo (\cref{sec:ris-effetti}).
+  \item \emph{MPS.} Permetterebbe ai kernel di processi diversi di girare
+        insieme sulla stessa GPU invece che a turno (\cref{sec:eventi-orologio}).
+  \item \emph{Tile scelto con l'API di occupancy.} Il tile di
+        \texttt{warp\_row\_smem} si sceglierebbe a tempo di esecuzione invece
+        che con un budget fisso di \SI{16}{KiB} (\cref{sec:registri}),
+        adattandosi ad altre GPU.
+  \item \emph{Verifiche con il profiler.} Alcune spiegazioni, come l'effetto
+        ridotto del padding e il limite di \texttt{warp\_row\_xt} in
+        \texttt{float}, sono ipotesi coerenti con i dati ma non misurate.
 \end{itemize}
 
 % =====================================================================
